@@ -182,8 +182,14 @@ set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 # Compiler flags
-set(C_COMPILE_FLAGS "-Wall -Werror -DOPENFHE_VERSION=${OPENFHE_VERSION}")
-set(CXX_COMPILE_FLAGS "-Wall -Werror -DOPENFHE_VERSION=${OPENFHE_VERSION}")
+# The r_pkg branch intentionally drops -Werror from the upstream
+# defaults: when OpenFHE is embedded in the openfhe R package, R's
+# Makeconf supplies -pedantic (seen on Linux R 4.5 and rtools45)
+# which upstream -Werror promotes to errors inside cereal's __int128
+# typedefs and other benign header patterns. -Werror is upstream's CI
+# discipline; -Wall alone is sufficient for the embedded build.
+set(C_COMPILE_FLAGS "-Wall -DOPENFHE_VERSION=${OPENFHE_VERSION}")
+set(CXX_COMPILE_FLAGS "-Wall -DOPENFHE_VERSION=${OPENFHE_VERSION}")
 if(WITH_NATIVEOPT)
     # probe rather than hardcode: -march=native is the x86 spelling, some aarch64
     # toolchains reject it, and cmake does not validate compiler flags at configure time.
