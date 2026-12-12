@@ -41,6 +41,7 @@
 
 #include "utils/diagnostic_output.h"
 #include "utils/exception.h"
+#include "utils/perthread.h"
 #include "utils/prng/blake2engine.h"
 
 #if (defined(__linux__) || defined(__unix__)) && !defined(__APPLE__) && defined(__GNUC__) && !defined(__clang__)
@@ -93,8 +94,18 @@ void PseudoRandomNumberGenerator::InitPRNGEngine(const std::string& libPath) {
 }
 
 PRNG& PseudoRandomNumberGenerator::GetPRNG() {
+#if defined(OPENFHE_PERTHREAD_ON_HEAP) && !(defined(WITH_OPENMP) && defined(FIXED_SEED))
+    // here m_prng, a per-thread object with a destructor, is not safe to use: see utils/perthread.h
+    struct Engine {
+        std::shared_ptr<PRNG> prng;
+    };
+    std::shared_ptr<PRNG>& prng = PerThread<Engine>().prng;
+#else
+    std::shared_ptr<PRNG>& prng = m_prng;
+#endif
+
     // initialization of PRNGs
-    if (m_prng == nullptr) {
+    if (prng == nullptr) {
 #pragma omp critical
         {
             // we would like to believe that the block of code below is a good defense line
@@ -103,12 +114,12 @@ PRNG& PseudoRandomNumberGenerator::GetPRNG() {
             if (!genPRNGEngine)
                 OPENFHE_THROW("Failure to initialize the PRNG engine");
 
-            m_prng = std::shared_ptr<PRNG>(genPRNGEngine());
-            if (!m_prng)
+            prng = std::shared_ptr<PRNG>(genPRNGEngine());
+            if (!prng)
                 OPENFHE_THROW("Cannot create a PRNG engine");
         }  // pragma omp critical
     }
-    return *m_prng;
+    return *prng;
 }
 
 }  // namespace lbcrypto
