@@ -106,10 +106,13 @@ void AddToAccCGGI32(const std::shared_ptr<ILNativeParams32>& polyParams, uint32_
                     const RingGSWACCKey32Impl::EvalKey32& ek2, const std::vector<NativePoly32>& monomials,
                     const std::vector<NativeVector32>& monomialsPrecon, const NativeInteger& a,
                     std::vector<NativePoly32>& acc) {
-    thread_local std::vector<NativePoly32> ctScratch, dctScratch, tmpScratch;
-    auto& ct = ctScratch;
-    auto& dct = dctScratch;
-    auto& tmp = tmpScratch;
+    struct Scratch {
+        std::vector<NativePoly32> ct, dct, tmp;
+    };
+    auto& scratch = PerThread<Scratch>();
+    auto& ct = scratch.ct;
+    auto& dct = scratch.dct;
+    auto& tmp = scratch.tmp;
     ct = acc;
 
     uint32_t digitsG2{(bp.digitsG - 1) << 1};
@@ -233,10 +236,13 @@ RingGSWEvalKey RingGSWAccumulatorCGGI::KeyGenCGGI(const std::shared_ptr<RingGSWC
 void RingGSWAccumulatorCGGI::AddToAccCGGI(const std::shared_ptr<RingGSWCryptoParams>& params, ConstRingGSWEvalKey& ek1,
                                           ConstRingGSWEvalKey& ek2, NativeInteger a, RLWECiphertext& acc,
                                           uint32_t index) const {
-    thread_local std::vector<NativePoly> ctScratch, dctScratch, tmpScratch;
-    auto& ct = ctScratch;
-    auto& dct = dctScratch;
-    auto& tmp = tmpScratch;
+    struct Scratch {
+        std::vector<NativePoly> ct, dct, tmp;
+    };
+    auto& scratch = PerThread<Scratch>();
+    auto& ct = scratch.ct;
+    auto& dct = scratch.dct;
+    auto& tmp = scratch.tmp;
     ct = acc->GetElements();
 
     // approximate gadget decomposition is used; the first digit is ignored

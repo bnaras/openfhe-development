@@ -40,6 +40,7 @@
 
 #include "rgsw-cryptoparameters.h"
 #include "utils/parallel.h"
+#include "utils/perthread.h"
 
 // Accumulator and key-generation bodies shared between the 64-bit accumulators and the 32-bit
 // internal path, templated on the polynomial type so each algorithm exists exactly once. P's
@@ -232,12 +233,15 @@ void AddToAccNoMonomial(const PP& polyParams, typename P::Integer::Integer Q,
                         const RingGSWCryptoParams::BaseGParams& bp, const std::vector<std::vector<P>>& ev,
                         std::vector<P>& acc) {
     using I = typename P::Integer::Integer;
-    thread_local std::vector<P> ctScratch, dctScratch;
-    thread_local std::vector<I> w0Scratch, w1Scratch;
-    auto& ct = ctScratch;
-    auto& dct = dctScratch;
-    auto& w0 = w0Scratch;
-    auto& w1 = w1Scratch;
+    struct Scratch {
+        std::vector<P> ct, dct;
+        std::vector<I> w0, w1;
+    };
+    auto& scratch = PerThread<Scratch>();
+    auto& ct = scratch.ct;
+    auto& dct = scratch.dct;
+    auto& w0 = scratch.w0;
+    auto& w1 = scratch.w1;
     ct = acc;
 
     uint32_t N{acc[0].GetLength()};
@@ -357,8 +361,10 @@ void AutomorphismKeySwitch(uint32_t a, const std::vector<uint32_t>& autoMap, con
 
     // approximate gadget decomposition is used; the first digit is ignored
     uint32_t digitsG{bp.digitsG - 1};
-    thread_local std::vector<P> dctaScratch;
-    auto& dcta = dctaScratch;
+    struct Scratch {
+        std::vector<P> dcta;
+    };
+    auto& dcta = PerThread<Scratch>().dcta;
     if (dcta.size() != digitsG || dcta[0].GetParams() != polyParams) {
         dcta.assign(digitsG, P(polyParams, Format::COEFFICIENT, true));
     } else {
@@ -409,7 +415,10 @@ inline void ShoupMulEq32(NativePoly32& a, const NativePoly32& b, const NativeVec
 inline void LazyInnerProduct32(NativePoly32& out, const std::vector<NativePoly32>& dct,
                                const std::vector<std::vector<NativePoly32>>& ev, uint32_t col, uint32_t rows,
                                uint32_t kBegin, uint32_t kEnd, uint32_t N, uint32_t q, uint64_t mu) {
-    thread_local std::vector<uint64_t> acc;
+    struct Scratch {
+        std::vector<uint64_t> acc;
+    };
+    auto& acc = PerThread<Scratch>().acc;
     if (acc.size() < N)
         acc.resize(N);
     {
@@ -452,10 +461,13 @@ inline void LazyInnerProduct32(NativePoly32& out, const std::vector<NativePoly32
 inline void AddToAccNoMonomial(const std::shared_ptr<ILNativeParams32>& polyParams, uint32_t Q,
                                const RingGSWCryptoParams::BaseGParams& bp,
                                const std::vector<std::vector<NativePoly32>>& ev, std::vector<NativePoly32>& acc) {
-    thread_local std::vector<NativePoly32> ctScratch, dctScratch;
-    thread_local std::vector<uint32_t> w0Scratch, w1Scratch;
-    auto& ct = ctScratch;
-    auto& dct = dctScratch;
+    struct Scratch {
+        std::vector<NativePoly32> ct, dct;
+        std::vector<uint32_t> w0, w1;
+    };
+    auto& scratch = PerThread<Scratch>();
+    auto& ct = scratch.ct;
+    auto& dct = scratch.dct;
     ct = acc;
 
     uint32_t digitsG2{(bp.digitsG - 1) << 1};
@@ -467,8 +479,8 @@ inline void AddToAccNoMonomial(const std::shared_ptr<ILNativeParams32>& polyPara
     }
 
     uint32_t N{static_cast<uint32_t>(polyParams->GetRingDimension())};
-    auto& w0 = w0Scratch;
-    auto& w1 = w1Scratch;
+    auto& w0 = scratch.w0;
+    auto& w1 = scratch.w1;
     if (w0.size() != N) {
         w0.resize(N);
         w1.resize(N);
