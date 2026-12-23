@@ -1,0 +1,187 @@
+# Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
+# the two-thread cap.
+#
+# openfhe.R 1.6.1 dies on r-universe for Windows, where R CMD check runs
+# without --as-cran and the package's two-thread cap is off. Rtools' GCC
+# emulates thread-local storage, and a thread that ends has its thread_local
+# objects freed before their destructors run (GCC bug 80816). Patch 9 of this
+# fork (PerThread<T>(), src/core/include/utils/perthread.h) replaces those
+# objects.
+#
+# Three builds of the public openfhe.R 1.6.1 R sources (openfheorg/openfhe.R,
+# tag v1.6.1). They differ only in the vendored OpenFHE tree:
+#   1.6.1               0fcb205b (r_pkg-1.6.1), the tree CRAN's 1.6.1 ships
+#   1.6.2, no patch 9   3eb1d0d8
+#   1.6.2, patch 9      921b5360
+# The R code is that of 1.6.1, so with OpenFHE 1.6.2 five tests that pin
+# values fail. That is expected and does not bear on crashes.
+#
+# Each job installs the package, then runs every test file in its own R
+# process, with the at-home tests on and _R_CHECK_LIMIT_CORES_ unset: three
+# times with the default number of threads and three times with
+# OMP_NUM_THREADS=8. A file whose log has no RESULT line ended abnormally.
+# Then two test files run under gdb with 8 threads: a process started by a
+# debugger gets the Windows debug heap, which overwrites freed memory, and
+# that showed the crash on 2026-12-12 when plain runs did not.
+#
+# Temporary: on a branch of bnaras/openfhe-development that is deleted after
+# the run.
+name: gateA-windows
+
+on: [push, workflow_dispatch]
+
+permissions: read-all
+
+jobs:
+  check:
+    name: openfhe.R 1.6.1 R code, OpenFHE ${{ matrix.vendored.name }}
+    runs-on: windows-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        vendored:
+          - name: 1.6.1
+            ref: 0fcb205b3d5fe596d3a21063ba3af79e3e567363
+          - name: 1.6.2, no patch 9
+            ref: 3eb1d0d8
+          - name: 1.6.2, patch 9
+            ref: 921b5360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - name: Check out the scripts of this workflow
+        uses: actions/checkout@v6
+        with:
+          path: ci
+          sparse-checkout: .github/gateA
+
+      - name: Check out the openfhe.R 1.6.1 R sources
+        uses: actions/checkout@v6
+        with:
+          repository: openfheorg/openfhe.R
+          ref: v1.6.1
+          path: pkg
+
+      - name: Check out the vendored OpenFHE tree
+        uses: actions/checkout@v6
+        with:
+          repository: bnaras/openfhe-development
+          ref: ${{ matrix.vendored.ref }}
+          path: pkg/inst/openfhe
+
+      - name: Fetch cereal, the one submodule the build uses
+        run: git -C pkg/inst/openfhe submodule update --init --depth 1 cereal
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+
+      - name: Install the R dependencies
+        run: Rscript -e 'install.packages(c("S7", "cli", "rlang", "cpp11", "tinytest"), repos = "https://cloud.r-project.org")'
+
+      - name: Build and install openfhe.R
+        run: |
+          git -C pkg log -1 --format='openfhe.R R sources %h %s'
+          git -C pkg/inst/openfhe log -1 --format='vendored OpenFHE %h %s'
+          R CMD build --no-build-vignettes --no-manual pkg
+          MAKEFLAGS=-j4 R CMD INSTALL --preclean openfhe.R_1.6.1.tar.gz
+
+      # A compiler with native thread-local storage leaves no __emutls
+      # symbols, and then this run says nothing about the fix.
+      - name: Show the versions
+        run: |
+          Rscript -e 'cat(R.version.string, "\n"); cat("openfhe.R", format(packageVersion("openfhe.R")), "\n")'
+          for d in /c/rtools4*/x86_64-w64-mingw32.static.posix/bin; do
+            echo "$d: $("$d/g++" --version | head -n 1)"
+          done
+          echo "processors: $NUMBER_OF_PROCESSORS"
+          dll=$(cygpath -u "$(Rscript -e 'cat(system.file("libs", "x64", "openfhe.R.dll", package = "openfhe.R"))')")
+          nm=$(ls /c/rtools4*/x86_64-w64-mingw32.static.posix/bin/nm.exe | tail -n 1)
+          n=$("$nm" "$dll" | grep -c __emutls || true)
+          echo "__emutls symbols in openfhe.R.dll ($nm): $n"
+          if [ "$n" = 0 ]; then echo "::warning::no __emutls symbols in openfhe.R.dll"; fi
+
+      - name: Run every test file, three times at each thread count
+        run: |
+          set +e
+          unset _R_CHECK_LIMIT_CORES_ OMP_THREAD_LIMIT
+          tests=$(cygpath -u "$(Rscript -e 'cat(system.file("tinytest", package = "openfhe.R"))')")
+          mkdir -p logs
+          touch results.txt abnormal.txt
+          for threads in default 8; do
+            if [ "$threads" = default ]; then unset OMP_NUM_THREADS; else export OMP_NUM_THREADS=$threads; fi
+            for rep in 1 2 3; do
+              start=$SECONDS
+              for f in "$tests"/test_*.R; do
+                b=$(basename "$f" .R)
+                log="logs/$threads-$rep-$b.log"
+                timeout 1800 Rscript ci/.github/gateA/run-one.R "$(cygpath -m "$f")" > "$log" 2>&1
+                code=$?
+                if grep -q '^RESULT' "$log"; then
+                  grep '^RESULT' "$log" | sed "s/^/$threads $rep /" >> results.txt
+                else
+                  echo "$threads $rep $b $code" >> abnormal.txt
+                  echo "::group::ended abnormally: $b, threads $threads, run $rep, exit code $code"
+                  tail -n 30 "$log"
+                  echo "::endgroup::"
+                fi
+              done
+              nbad=$(awk -v t="$threads" -v r="$rep" '$1 == t && $2 == r' abnormal.txt | wc -l)
+              echo "threads $threads, run $rep: $((SECONDS - start)) s, $nbad files ended abnormally"
+            done
+          done
+          grep -h '^THREADS' logs/*.log | sort | uniq -c
+          exit 0
+
+      - name: Two test files under gdb, 8 threads
+        run: |
+          export OMP_NUM_THREADS=8
+          unset _R_CHECK_LIMIT_CORES_ OMP_THREAD_LIMIT
+          rterm="$(cygpath -u "$(Rscript -e 'cat(R.home("bin"))')")/Rterm.exe"
+          tests=$(cygpath -u "$(Rscript -e 'cat(system.file("tinytest", package = "openfhe.R"))')")
+          for b in test_example_binfhe_boolean test_scheme_switching; do
+            /c/mingw64/bin/gdb -batch -ex run -ex bt --args "$rterm" --vanilla --no-echo \
+              --file=ci/.github/gateA/run-one.R --args "$(cygpath -m "$tests/$b.R")" > "gdb-$b.log" 2>&1 || true
+            echo "::group::gdb, $b"
+            cat "gdb-$b.log"
+            echo "::endgroup::"
+          done
+
+      - name: Result
+        run: |
+          {
+            echo "### OpenFHE ${{ matrix.vendored.name }}"
+            echo ""
+            echo "| threads | run | files | ended abnormally | failed tests |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for threads in default 8; do
+            for rep in 1 2 3; do
+              files=$(ls logs/"$threads-$rep"-*.log | wc -l)
+              bad=$(awk -v t="$threads" -v r="$rep" '$1 == t && $2 == r {printf "%s (exit %s) ", $3, $4}' abnormal.txt)
+              nbad=$(awk -v t="$threads" -v r="$rep" '$1 == t && $2 == r' abnormal.txt | wc -l)
+              fails=$(awk -v t="$threads" -v r="$rep" '$1 == t && $2 == r {s += $7} END {print s + 0}' results.txt)
+              echo "threads $threads, run $rep: $files files, $nbad ended abnormally $bad, $fails failed tests"
+              echo "| $threads | $rep | $files | $nbad $bad | $fails |" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$nbad" != 0 ]; then status=1; fi
+            done
+          done
+          {
+            echo ""
+            echo "| under gdb, 8 threads | gdb says |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for b in test_example_binfhe_boolean test_scheme_switching; do
+            says=$(grep -E 'exited normally|exited with code|received signal|Program terminated' "gdb-$b.log" | head -n 1)
+            echo "gdb, $b: ${says:-no exit line}"
+            echo "| $b | ${says:-no exit line} |" >> "$GITHUB_STEP_SUMMARY"
+            if ! grep -qE 'exited normally|exited with code 01' "gdb-$b.log"; then status=1; fi
+          done
+          echo "files with failed tests (count of runs, file):"
+          awk '$7 != 0 {print $4}' results.txt | sort | uniq -c
+          exit $status
