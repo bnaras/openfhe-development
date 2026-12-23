@@ -1167,7 +1167,7 @@ DCRTPolyImpl<VecType> DCRTPolyImpl<VecType>::ApproxSwitchCRTBasis(
                 const auto& qi = m_vectors[i].GetModulus();
                 const auto xQHatInvModqi = NativeInteger(m_vectors[i][ri].template ConvertToInt<uint64_t>() + shift[i])
                                                    .ModMulFastConst(QHatInvModq[i], qi, QHatInvModqPrecon[i])
-                                                   .ConvertToInt<uint64_t>();
+                                                   .template ConvertToInt<uint64_t>();
                 if (i == 0) {
                     for (uint32_t j = 0; j < sizeP; ++j)
                         sum[j] = sum0[j] + Mul128(xQHatInvModqi, QHatModpi[j].ConvertToInt<uint64_t>());
