@@ -44,9 +44,9 @@ jobs:
           - name: 1.6.1
             ref: 0fcb205b3d5fe596d3a21063ba3af79e3e567363
           - name: 1.6.2, no patch 9
-            ref: 3eb1d0d8
+            ref: 3eb1d0d89e878c40b688131d6f956684e382476f
           - name: 1.6.2, patch 9
-            ref: 921b5360
+            ref: 921b536094c122349915c7aa4e71bd2f09019428
     defaults:
       run:
         shell: bash
