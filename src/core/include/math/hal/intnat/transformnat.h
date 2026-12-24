@@ -429,6 +429,17 @@ class ChineseRemainderTransformFTTNat final : public lbcrypto::ChineseRemainderT
 
     static std::shared_mutex& TablesMutex() {
         static std::shared_mutex m;
+        // Take the lock once inside the guarded initialization of a static, which
+        // runs on one thread. MinGW-w64's winpthreads sets up a statically
+        // initialized rwlock on its first lock, and a thread whose first lock
+        // overlaps that set-up gets EINVAL, which std::shared_mutex ignores, so
+        // the thread would run without the lock.
+        static const bool ready = [] {
+            m.lock();
+            m.unlock();
+            return true;
+        }();
+        (void)ready;
         return m;
     }
 };

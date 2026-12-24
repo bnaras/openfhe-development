@@ -88,6 +88,14 @@ DiscreteFourierTransform::PrecomputedValues::PrecomputedValues(uint32_t m, uint3
 
 std::shared_mutex& DiscreteFourierTransform::PrecompMutex() {
     static std::shared_mutex mtx;
+    // Take the lock once inside the guarded initialization of a static, which
+    // runs on one thread; see ChineseRemainderTransformFTTNat::TablesMutex().
+    static const bool ready = [] {
+        mtx.lock();
+        mtx.unlock();
+        return true;
+    }();
+    (void)ready;
     return mtx;
 }
 
