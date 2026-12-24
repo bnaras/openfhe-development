@@ -1,5 +1,17 @@
 # Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
-# the two-thread cap. Third run.
+# the two-thread cap. Fourth run.
+#
+# The third run (51475379254) reproduced the failure under full page heap
+# in about half of the gdb runs on both 1.6.2 trees, nearly always in
+# bin_bt_key_gen: "block already freed" (a double free) or an access
+# violation, both in the last release of a shared_ptr. The DLL had no debug
+# information, so gdb named frames after the nearest exported symbol, and
+# gdb commands with spaces were cut to their first word. This run builds
+# with -g and without stripping (enable-debug.R), passes the gdb commands
+# in a file (gdb-cmds.txt), skips the runs without page heap (REPS 0), and
+# makes PH_REPS gdb runs at each thread count.
+#
+# Earlier description, for the third run:
 #
 # The first run (51455596389) ran every test file six times on three
 # vendored OpenFHE trees. OpenFHE 1.6.1 crashed in every run. The two
@@ -40,8 +52,8 @@ on: [push, workflow_dispatch]
 permissions: read-all
 
 env:
-  REPS: 30
-  PH_REPS: 15
+  REPS: 0
+  PH_REPS: 6
   TEST_FILE: test_example_binfhe_pke_boolean_ap_pke
 
 jobs:
@@ -93,12 +105,19 @@ jobs:
       - name: Install the R dependencies
         run: Rscript -e 'install.packages(c("S7", "cli", "rlang", "cpp11", "tinytest"), repos = "https://cloud.r-project.org")'
 
+      - name: Debug information on, stripping off, in R's Makeconf
+        run: Rscript ci/.github/gateA/enable-debug.R
+
       - name: Build and install openfhe.R
         run: |
           git -C pkg log -1 --format='openfhe.R R sources %h %s'
           git -C pkg/inst/openfhe log -1 --format='vendored OpenFHE %h %s'
           R CMD build --no-build-vignettes --no-manual pkg
           MAKEFLAGS=-j4 R CMD INSTALL --preclean openfhe.R_1.6.1.tar.gz
+          dll=$(Rscript -e 'cat(system.file("libs", "x64", "openfhe.R.dll", package = "openfhe.R"))')
+          ls -l "$dll"
+          objdump=$(ls /c/rtools4*/x86_64-w64-mingw32.static.posix/bin/objdump.exe | tail -n 1)
+          echo "debug sections in the DLL: $("$objdump" -h "$dll" | grep -c ' \.debug_')"
 
       - name: Find Rterm and the test file
         run: |
@@ -191,8 +210,7 @@ jobs:
             for i in $(seq 1 "$PH_REPS"); do
               log="gdb-$threads-$i.log"
               start=$(date +%s)
-              $to /c/mingw64/bin/gdb -batch -ex 'set pagination off' -ex run \
-                -ex bt -ex 'x/4i $pc' -ex 'info registers' -ex 'thread apply all bt 20' \
+              $to /c/mingw64/bin/gdb -batch -x ci/.github/gateA/gdb-cmds.txt \
                 --args "$rterm" --vanilla --no-echo --file=ci/.github/gateA/run-steps.R --args "$f" \
                 > "$log" 2>&1
               rc=$?

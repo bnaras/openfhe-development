@@ -1,0 +1,8 @@
+set pagination off
+set print thread-events off
+set width 0
+run
+bt 40
+info registers rip
+x/6i $pc
+thread apply all bt 30
