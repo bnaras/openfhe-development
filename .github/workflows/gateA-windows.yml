@@ -1,27 +1,35 @@
 # Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
-# the two-thread cap. Second run.
+# the two-thread cap. Third run.
 #
-# The first run (51455596389) ran every test file of the openfhe.R 1.6.1 R
-# sources six times on three vendored OpenFHE trees. OpenFHE 1.6.1 crashed
-# in every run. Both OpenFHE 1.6.2 trees, with and without patch 9
-# (PerThread<T>(), src/core/include/utils/perthread.h), had one abnormal end
-# in 714 file runs, both in test_example_binfhe_pke_boolean_ap_pke, with
-# exit code 127 as bash reported it and no output after the first line.
+# The first run (51455596389) ran every test file six times on three
+# vendored OpenFHE trees. OpenFHE 1.6.1 crashed in every run. The two
+# OpenFHE 1.6.2 trees, with and without patch 9 (PerThread<T>(),
+# src/core/include/utils/perthread.h), each had one abnormal end in 714 file
+# runs, both in test_example_binfhe_pke_boolean_ap_pke.
 #
-# This run repeats that one file on the two 1.6.2 trees:
+# The second run (51469760588) repeated that file 60 times on each 1.6.2
+# tree, plus 20 times under gdb. Without patch 9: 2 of 60 runs ended with
+# 0xC0000374 (heap corruption), about 1 s after start. With patch 9: 60 of
+# 60 normal, but under gdb (Windows debug heap) 1 of 20 stopped on
+# "Critical error detected c0000374" while worker threads started. The
+# backtrace shows where the damage was noticed, not where it was done.
+#
+# This run:
+#   1. REPS runs at each thread count, as before, with run-steps.R, which
+#      writes a STEP line to stderr before each top-level expression of the
+#      test file, so an abnormal end shows which call was running.
+#   2. Full page heap for Rterm.exe (Image File Execution Options,
+#      GlobalFlag 0x02000000, PageHeapFlags 0x3, as gflags /p /enable /full
+#      writes them). Each heap block then ends at an inaccessible page, and
+#      freed blocks are made inaccessible, so a write past a block or after
+#      its free stops at the instruction that does it. A probe program
+#      (phprobe.c) shows whether page heap is in force. Then PH_REPS runs at
+#      each thread count under gdb, which prints the backtrace of the
+#      stopping thread and of all threads.
+#
+# The trees:
 #   1.6.2, no patch 9   3eb1d0d8
 #   1.6.2, patch 9      921b5360
-# REPS times with the default number of threads and REPS times with
-# OMP_NUM_THREADS=8, each in its own Rterm process started from PowerShell,
-# which reports the full 32-bit Windows exit code (bash keeps 8 bits). A run
-# whose log has no RESULT line ended abnormally. Then GDB_REPS runs at each
-# thread count under gdb, which prints a backtrace if the process stops on a
-# signal or an exception; a process started by a debugger also gets the
-# Windows debug heap.
-#
-# The first run counted __emutls symbols in openfhe.R.dll and found none on
-# any tree, 1.6.1 included. This run prints R's DLLFLAGS and counts the
-# symbols in a thread_local probe compiled with R's C++ compiler instead.
 #
 # Temporary: on a branch of bnaras/openfhe-development that is deleted after
 # the run.
@@ -33,7 +41,7 @@ permissions: read-all
 
 env:
   REPS: 30
-  GDB_REPS: 10
+  PH_REPS: 15
   TEST_FILE: test_example_binfhe_pke_boolean_ap_pke
 
 jobs:
@@ -92,30 +100,22 @@ jobs:
           R CMD build --no-build-vignettes --no-manual pkg
           MAKEFLAGS=-j4 R CMD INSTALL --preclean openfhe.R_1.6.1.tar.gz
 
-      - name: Show the versions, and whether the compiler emulates thread-local storage
+      - name: Find Rterm and the test file
         run: |
-          set +e
-          Rscript -e 'cat(R.version.string, "\n"); cat("openfhe.R", format(packageVersion("openfhe.R")), "\n")'
+          rbin=$(Rscript -e 'cat(R.home("bin"))')
+          tests=$(Rscript -e 'cat(system.file("tinytest", package = "openfhe.R"))')
+          echo "RTERM=$rbin/Rterm.exe" >> "$GITHUB_ENV"
+          echo "TEST_PATH=$tests/$TEST_FILE.R" >> "$GITHUB_ENV"
+          echo "Rterm: $rbin/Rterm.exe; test file: $tests/$TEST_FILE.R"
           echo "processors: $NUMBER_OF_PROCESSORS"
-          cxx=$(R CMD config CXX)
-          echo "R's C++ compiler: $cxx: $($cxx --version | sed -n 1p)"
-          echo "R's DLLFLAGS: $(R CMD config DLLFLAGS)"
-          echo 'thread_local int x; int f() { return x; }' > probe.cpp
-          $cxx -O2 -c probe.cpp -o probe.o
-          nm=$(ls /c/rtools4*/x86_64-w64-mingw32.static.posix/bin/nm.exe | tail -n 1)
-          echo "__emutls symbols in the thread_local probe ($nm):"
-          "$nm" probe.o | grep __emutls || echo "none"
+          Rscript -e 'cat(R.version.string, "\n")'
 
-      - name: The test file, REPS times at each thread count
+      - name: The test file, REPS times at each thread count, with step markers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           Remove-Item Env:_R_CHECK_LIMIT_CORES_, Env:OMP_THREAD_LIMIT -ErrorAction SilentlyContinue
-          $rhome = Rscript -e "cat(R.home('bin'))"
-          $rterm = Join-Path $rhome 'Rterm.exe'
-          $tests = Rscript -e "cat(system.file('tinytest', package = 'openfhe.R'))"
-          Write-Output "Rterm: $rterm; tests: $tests"
-          $file = (Join-Path $tests "$env:TEST_FILE.R") -replace '\\', '/'
+          $file = $env:TEST_PATH -replace '\\', '/'
           New-Item -ItemType Directory -Force logs | Out-Null
           New-Item -ItemType File -Force runs.txt | Out-Null
           foreach ($threads in 'default', '8') {
@@ -124,8 +124,8 @@ jobs:
             for ($i = 1; $i -le [int]$env:REPS; $i++) {
               $log = "logs/$threads-$i.log"
               $sw = [Diagnostics.Stopwatch]::StartNew()
-              $p = Start-Process -FilePath $rterm -NoNewWindow -PassThru `
-                     -ArgumentList @('--vanilla', '--no-echo', '--file=ci/.github/gateA/run-one.R', '--args', $file) `
+              $p = Start-Process -FilePath $env:RTERM -NoNewWindow -PassThru `
+                     -ArgumentList @('--vanilla', '--no-echo', '--file=ci/.github/gateA/run-steps.R', '--args', $file) `
                      -RedirectStandardOutput $log -RedirectStandardError "$log.err"
               $null = $p.Handle
               $timedOut = -not $p.WaitForExit(1800000)
@@ -133,7 +133,9 @@ jobs:
               $code = '0x{0:X8}' -f $p.ExitCode
               $ok = Select-String -Path $log -Pattern '^RESULT' -Quiet
               $state = if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'RESULT' } else { 'ABNORMAL' }
-              $line = "$threads $i $code $state $([int]$sw.Elapsed.TotalSeconds)"
+              $last = Select-String -Path "$log.err" -Pattern '^\S+ (THREADS|STEP \d+|END)' | Select-Object -Last 1
+              $lastStep = if ($last) { $last.Matches[0].Groups[1].Value -replace ' ', '' } else { 'none' }
+              $line = "$threads $i $code $state $([int]$sw.Elapsed.TotalSeconds) $lastStep"
               Add-Content runs.txt $line
               Write-Output $line
               if (-not $ok) {
@@ -145,25 +147,61 @@ jobs:
             }
           }
 
-      - name: The test file under gdb, GDB_REPS times at each thread count
+      - name: Build the page heap probe, and run it without page heap
+        run: |
+          set +e
+          cc=$(R CMD config CC)
+          $cc -O0 -o phprobe.exe ci/.github/gateA/phprobe.c
+          ./phprobe.exe
+          echo "probe without page heap: exit $?"
+
+      - name: Turn on full page heap for Rterm.exe and the probe, and run the probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+          foreach ($img in 'phprobe.exe', 'Rterm.exe') {
+            New-Item -Path "$ifeo\$img" -Force | Out-Null
+            New-ItemProperty -Path "$ifeo\$img" -Name GlobalFlag -PropertyType String -Value '0x02000000' -Force | Out-Null
+            New-ItemProperty -Path "$ifeo\$img" -Name PageHeapFlags -PropertyType String -Value '0x3' -Force | Out-Null
+            Get-ItemProperty -Path "$ifeo\$img" | Select-Object GlobalFlag, PageHeapFlags | Format-List
+          }
+          $gflags = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\gflags.exe'
+          if (Test-Path $gflags) { & $gflags /p } else { Write-Output "no gflags.exe at $gflags" }
+          $p = Start-Process -FilePath .\phprobe.exe -NoNewWindow -PassThru -RedirectStandardOutput probe.out
+          $null = $p.Handle
+          $p.WaitForExit()
+          $code = '0x{0:X8}' -f $p.ExitCode
+          Get-Content probe.out
+          $state = if ($code -eq '0xC0000005') { 'page heap in force' } else { 'page heap NOT in force' }
+          Write-Output "probe with page heap: exit code $code, $state"
+          Set-Content probe.txt "$code $state"
+
+      - name: The test file under gdb with full page heap, PH_REPS times at each thread count
         run: |
           set +e
           unset _R_CHECK_LIMIT_CORES_ OMP_THREAD_LIMIT
-          rterm="$(cygpath -u "$(Rscript -e 'cat(R.home("bin"))')")/Rterm.exe"
-          tests=$(cygpath -u "$(Rscript -e 'cat(system.file("tinytest", package = "openfhe.R"))')")
-          f=$(cygpath -m "$tests/$TEST_FILE.R")
+          rterm=$(cygpath -u "$RTERM")
+          f=$(cygpath -m "$TEST_PATH")
           touch gdb.txt
+          to=""
+          if command -v timeout > /dev/null; then to="timeout -k 60 1500"; else echo "no timeout command: runs are not timed out"; fi
           for threads in default 8; do
             if [ "$threads" = default ]; then unset OMP_NUM_THREADS; else export OMP_NUM_THREADS=$threads; fi
-            for i in $(seq 1 "$GDB_REPS"); do
+            for i in $(seq 1 "$PH_REPS"); do
               log="gdb-$threads-$i.log"
-              /c/mingw64/bin/gdb -batch -ex 'set pagination off' -ex run -ex bt --args "$rterm" \
-                --vanilla --no-echo --file=ci/.github/gateA/run-one.R --args "$f" > "$log" 2>&1
-              says=$(grep -m 1 -E '\[Inferior 1 .*exited|received signal|Program terminated' "$log")
-              result=$(grep -c '^RESULT' "$log")
-              echo "$threads $i | ${says:-no exit line} | RESULT lines: $result" | tee -a gdb.txt
+              start=$(date +%s)
+              $to /c/mingw64/bin/gdb -batch -ex 'set pagination off' -ex run \
+                -ex bt -ex 'x/4i $pc' -ex 'info registers' -ex 'thread apply all bt 20' \
+                --args "$rterm" --vanilla --no-echo --file=ci/.github/gateA/run-steps.R --args "$f" \
+                > "$log" 2>&1
+              rc=$?
+              says=$(grep -m 1 -E '\[Inferior 1 .*exited|received signal|Program terminated|Critical error' "$log")
+              [ "$rc" = 124 ] && says="TIMEOUT"
+              step=$(grep -E '^[0-9:.]+ (THREADS|STEP [0-9]+|END)' "$log" | tail -n 1 | cut -c1-90)
+              echo "$threads $i | ${says:-no exit line} | $(( $(date +%s) - start )) s | last: ${step:-none}" | tee -a gdb.txt
               if ! grep -q -E '\[Inferior 1 .*exited (normally|with code 01)' "$log"; then
-                echo "::group::gdb, threads $threads, run $i"
+                echo "::group::gdb with page heap, threads $threads, run $i"
                 cat "$log"
                 echo "::endgroup::"
               fi
@@ -178,29 +216,32 @@ jobs:
           {
             echo "### OpenFHE ${{ matrix.vendored.name }}, $TEST_FILE"
             echo ""
-            echo "| threads | runs | ended abnormally | exit codes of those |"
+            echo "| threads | runs | ended abnormally | exit code and last step of those |"
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
           for threads in default 8; do
             runs=$(awk -v t="$threads" '$1 == t' runs.txt | wc -l)
             nbad=$(awk -v t="$threads" '$1 == t && $4 != "RESULT"' runs.txt | wc -l)
-            codes=$(awk -v t="$threads" '$1 == t && $4 != "RESULT" {print $3 " " $4}' runs.txt | sort | uniq -c | tr '\n' ';')
+            codes=$(awk -v t="$threads" '$1 == t && $4 != "RESULT" {print $3 " " $4 " " $6}' runs.txt | sort | uniq -c | tr '\n' ';')
             echo "threads $threads: $runs runs, $nbad ended abnormally: $codes"
             echo "| $threads | $runs | $nbad | $codes |" >> "$GITHUB_STEP_SUMMARY"
             if [ "$nbad" != 0 ]; then status=1; fi
           done
           echo "exit codes of all runs (count, threads, code, state):"
           awk '{print $1, $3, $4}' runs.txt | sort | uniq -c
+          echo "probe: $(cat probe.txt 2>/dev/null)"
           {
             echo ""
-            echo "| under gdb | runs | not normal |"
+            echo "Page heap probe: $(cat probe.txt 2>/dev/null)"
+            echo ""
+            echo "| under gdb, page heap | runs | not normal |"
             echo "|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           for threads in default 8; do
             runs=$(grep -c "^$threads " gdb.txt)
             bad=$(grep "^$threads " gdb.txt | grep -v -c -E 'exited (normally|with code 01)')
-            echo "gdb, threads $threads: $runs runs, $bad not normal"
+            echo "gdb with page heap, threads $threads: $runs runs, $bad not normal"
             echo "| $threads | $runs | $bad |" >> "$GITHUB_STEP_SUMMARY"
             if [ "$bad" != 0 ]; then status=1; fi
           done
