@@ -1,5 +1,13 @@
 # Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
-# the two-thread cap. Sixth run.
+# the two-thread cap. Seventh run: the lock test alone.
+#
+# The sixth run (51505909832): the patch 9 tree stopped in 15 of 30 gdb runs
+# under page heap, all in bin_bt_key_gen with the NTT table double free; with
+# patch 10 added, 0 of 30. The lock test did not compile (rwlock-probe.cpp
+# lacked #include <mutex>). This run builds and runs only the lock test; the
+# package job is switched off (if: false).
+#
+# Earlier description, for the sixth run:
 #
 # The fifth run (51496565712), with debug information in the DLL, named the
 # block freed twice in bin_bt_key_gen, on both 1.6.2 trees: the NTT table
@@ -134,6 +142,7 @@ jobs:
           done
 
   check:
+    if: false
     name: openfhe.R 1.6.1 R code, OpenFHE ${{ matrix.vendored.name }}
     runs-on: windows-latest
     timeout-minutes: 330
