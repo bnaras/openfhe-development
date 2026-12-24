@@ -12,8 +12,10 @@ if (!file.exists(makeconf)) makeconf <- file.path(R.home("etc"), "Makeconf")
 lines <- readLines(makeconf)
 cmd <- grepl("^(CC|CXX|CXX11|CXX14|CXX17|CXX20|CXX23)[ \t]*=[ \t]*\\S", lines)
 lines[cmd] <- paste(lines[cmd], "-g1")
-lnk <- grepl("^(DLLFLAGS|LINKFLAGS|SHLIB_LDFLAGS|SHLIB_CXXLDFLAGS)[ \t]*[+]?=", lines)
-lines[lnk] <- gsub("(^|[ \t])-s([ \t]|$)", "\\1\\2", lines[lnk])
+## R for Windows sets DLLFLAGS=-s in an indented line under "ifdef DEBUG
+## ... else"; the fourth run missed it by matching only at column 0
+lnk <- grepl("^[ \t]*(DLLFLAGS|LINKFLAGS|SHLIB_LDFLAGS|SHLIB_CXXLDFLAGS)[ \t]*[+]?=", lines)
+lines[lnk] <- gsub("(^|[ \t=])-s([ \t]|$)", "\\1\\2", lines[lnk])
 writeLines(lines, makeconf)
 cat("Makeconf:", makeconf, "\n")
 cat(paste0("  ", lines[cmd | lnk]), sep = "\n")

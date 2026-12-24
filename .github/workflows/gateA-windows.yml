@@ -1,5 +1,15 @@
 # Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
-# the two-thread cap. Fourth run.
+# the two-thread cap. Fifth run.
+#
+# The fourth run (51483887458) reproduced the failure again (18 of 24 gdb
+# runs under page heap) but its DLL had no debug sections: R for Windows
+# sets DLLFLAGS=-s in an indented line of Makeconf, which enable-debug.R
+# did not match. It now does, and the build step stops if the DLL has no
+# debug sections. The all-threads backtraces of the fourth run show the
+# worker threads inside the parallel loop, not exiting, several allocating
+# and freeing at once when one frees an already freed shared_ptr block.
+#
+# Earlier description, for the fourth run:
 #
 # The third run (51475379254) reproduced the failure under full page heap
 # in about half of the gdb runs on both 1.6.2 trees, nearly always in
@@ -117,7 +127,9 @@ jobs:
           dll=$(Rscript -e 'cat(system.file("libs", "x64", "openfhe.R.dll", package = "openfhe.R"))')
           ls -l "$dll"
           objdump=$(ls /c/rtools4*/x86_64-w64-mingw32.static.posix/bin/objdump.exe | tail -n 1)
-          echo "debug sections in the DLL: $("$objdump" -h "$dll" | grep -c ' \.debug_')"
+          ndebug=$("$objdump" -h "$dll" | grep -c ' \.debug_')
+          echo "debug sections in the DLL: $ndebug"
+          if [ "$ndebug" = 0 ]; then echo "::error::the DLL has no debug sections; the gdb runs would not name frames"; exit 1; fi
 
       - name: Find Rterm and the test file
         run: |
