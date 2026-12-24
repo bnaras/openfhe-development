@@ -1,5 +1,32 @@
 # Gate A of the openfhe.R 1.6.2 plan: openfhe.R on Windows x86_64 without
-# the two-thread cap. Fifth run.
+# the two-thread cap. Sixth run.
+#
+# The fifth run (51496565712), with debug information in the DLL, named the
+# block freed twice in bin_bt_key_gen, on both 1.6.2 trees: the NTT table
+# bundle of ChineseRemainderTransformFTTNat<NativeVector32>, cached per
+# modulus behind the function-local static std::shared_mutex TablesMutex()
+# and destroyed a second time when a worker of the OpenMP loop of
+# RingGSWAccumulatorDM::KeyGenAcc32 drops its last reference at the end of
+# SwitchFormat. The stops in eval_bin_gate, only without patch 9, are
+# thread-local destructors run at thread exit (GCC bug 80816).
+#
+# Suspected cause, from the source: winpthreads sets up a rwlock initialized
+# with PTHREAD_RWLOCK_INITIALIZER on its first lock, and a thread whose first
+# lock overlaps that set-up gets EINVAL (rwlock.c, rwlock_static_init);
+# std::shared_mutex ignores EINVAL, so the thread runs without the lock. The
+# first lock of the 32-bit TablesMutex() is taken inside the parallel loop.
+#
+# This run:
+#   1. A lock test (rwlock-probe.cpp, built with R's C++ compiler) that
+#      releases several threads together onto a fresh lock and counts EINVAL
+#      returns and overlaps inside the lock; it also prints whether
+#      std::shared_mutex uses pthread_rwlock_t in this toolchain.
+#   2. The patch 9 tree as before, and the patch 9 tree with patch 10
+#      (patch10.diff: take each std::shared_mutex once inside the guarded
+#      initialization of a static), PH_REPS gdb runs under page heap at each
+#      thread count.
+#
+# Earlier description, for the fifth run:
 #
 # The fourth run (51483887458) reproduced the failure again (18 of 24 gdb
 # runs under page heap) but its DLL had no debug sections: R for Windows
@@ -50,8 +77,9 @@
 #      stopping thread and of all threads.
 #
 # The trees:
-#   1.6.2, no patch 9   3eb1d0d8
-#   1.6.2, patch 9      921b5360
+#   1.6.2, patch 9                921b5360
+#   1.6.2, patches 9 and 10       921b5360 with .github/gateA/patch10.diff
+# (the fifth and earlier runs also built 1.6.2 without patch 9, 3eb1d0d8)
 #
 # Temporary: on a branch of bnaras/openfhe-development that is deleted after
 # the run.
@@ -63,10 +91,48 @@ permissions: read-all
 
 env:
   REPS: 0
-  PH_REPS: 6
+  PH_REPS: 15
   TEST_FILE: test_example_binfhe_pke_boolean_ap_pke
 
 jobs:
+  locktest:
+    name: Lock test, first lock of a statically initialized rwlock
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - name: Check out the scripts of this workflow
+        uses: actions/checkout@v6
+        with:
+          path: ci
+          sparse-checkout: .github/gateA
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+
+      - name: Build the lock test with R's C++17 compiler
+        run: |
+          cxx=$(R CMD config CXX17)
+          echo "R CMD config CXX17: $cxx"
+          $cxx --version
+          $cxx -O2 -o rwlock-probe.exe ci/.github/gateA/rwlock-probe.cpp -lpthread
+
+      - name: Run the lock test, 1000 trials at 4 and at 8 threads
+        run: |
+          echo "processors: $NUMBER_OF_PROCESSORS"
+          to=""
+          if command -v timeout > /dev/null; then to="timeout -k 30 900"; fi
+          for n in 4 8; do
+            echo "=== $n threads"
+            $to ./rwlock-probe.exe 1000 "$n"
+            echo "exit $?"
+          done
+
   check:
     name: openfhe.R 1.6.1 R code, OpenFHE ${{ matrix.vendored.name }}
     runs-on: windows-latest
@@ -75,10 +141,12 @@ jobs:
       fail-fast: false
       matrix:
         vendored:
-          - name: 1.6.2, no patch 9
-            ref: 3eb1d0d89e878c40b688131d6f956684e382476f
           - name: 1.6.2, patch 9
             ref: 921b536094c122349915c7aa4e71bd2f09019428
+            patch: ''
+          - name: 1.6.2, patches 9 and 10
+            ref: 921b536094c122349915c7aa4e71bd2f09019428
+            patch: patch10.diff
     defaults:
       run:
         shell: bash
@@ -107,6 +175,12 @@ jobs:
 
       - name: Fetch cereal, the one submodule the build uses
         run: git -C pkg/inst/openfhe submodule update --init --depth 1 cereal
+
+      - name: Apply ${{ matrix.vendored.patch }} to the vendored tree
+        if: matrix.vendored.patch != ''
+        run: |
+          git -C pkg/inst/openfhe apply -v "$GITHUB_WORKSPACE/ci/.github/gateA/${{ matrix.vendored.patch }}"
+          git -C pkg/inst/openfhe diff --stat
 
       - uses: r-lib/actions/setup-r@v2
         with:

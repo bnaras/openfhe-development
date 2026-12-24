@@ -1,0 +1,41 @@
+diff --git a/src/core/include/math/hal/intnat/transformnat.h b/src/core/include/math/hal/intnat/transformnat.h
+index c74855b..ae0e183 100644
+--- a/src/core/include/math/hal/intnat/transformnat.h
++++ b/src/core/include/math/hal/intnat/transformnat.h
+@@ -429,6 +429,17 @@ class ChineseRemainderTransformFTTNat final : public lbcrypto::ChineseRemainderT
+ 
+     static std::shared_mutex& TablesMutex() {
+         static std::shared_mutex m;
++        // Take the lock once inside the guarded initialization of a static, which
++        // runs on one thread. MinGW-w64's winpthreads sets up a statically
++        // initialized rwlock on its first lock, and a thread whose first lock
++        // overlaps that set-up gets EINVAL, which std::shared_mutex ignores, so
++        // the thread would run without the lock.
++        static const bool ready = [] {
++            m.lock();
++            m.unlock();
++            return true;
++        }();
++        (void)ready;
+         return m;
+     }
+ };
+diff --git a/src/core/lib/math/dftransform.cpp b/src/core/lib/math/dftransform.cpp
+index ce0a2c5..b927e33 100644
+--- a/src/core/lib/math/dftransform.cpp
++++ b/src/core/lib/math/dftransform.cpp
+@@ -88,6 +88,14 @@ DiscreteFourierTransform::PrecomputedValues::PrecomputedValues(uint32_t m, uint3
+ 
+ std::shared_mutex& DiscreteFourierTransform::PrecompMutex() {
+     static std::shared_mutex mtx;
++    // Take the lock once inside the guarded initialization of a static, which
++    // runs on one thread; see ChineseRemainderTransformFTTNat::TablesMutex().
++    static const bool ready = [] {
++        mtx.lock();
++        mtx.unlock();
++        return true;
++    }();
++    (void)ready;
+     return mtx;
+ }
+ 
